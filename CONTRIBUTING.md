@@ -40,7 +40,9 @@ tests; follow the patterns in `tests/` when adding new ones.
   RTM, `calendar.py` handles the ICS feed, `planner.py` combines them, and `server.py` is only the
   thin MCP layer.
 - Prefer the standard library. New runtime dependencies need a good reason.
-- Tools that write to RTM (`apply`) must keep their explicit confirmation requirement.
+- Bulk writes (`apply`) must keep their explicit confirmation requirement. Single-task writes must
+  return their transaction ids so they can be reversed with `undo`. Don't add tools that delete
+  tasks or lists.
 - Never commit credentials, tokens or calendar URLs, including in tests and fixtures.
 
 ## `mcp` version pin
