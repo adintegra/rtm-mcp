@@ -32,7 +32,7 @@ from .calendar import (
     get_work_windows_spec,
 )
 from .models import ChangeRecord, DayCapacity, PlanResult
-from .planner import apply_plan, plan_tasks
+from .planner import _rtm_due_local_date, apply_plan, plan_tasks
 from .rtm_client import fetch_tasks_all
 
 mcp = FastMCP(
@@ -64,19 +64,15 @@ def _pri(p: str) -> str:
 def _due_str(due_iso: str) -> str:
     if not due_iso:
         return "no date"
-    try:
-        tz = get_tz()
-        utc_dt = datetime.fromisoformat(due_iso.replace("Z", "+00:00"))
-        local_dt = utc_dt.astimezone(tz)
-        d = local_dt.date()
-        today = datetime.now(tz).date()
-        if d < today:
-            return f"{d.isoformat()} (OVERDUE)"
-        if d == today:
-            return f"{d.isoformat()} (today)"
-        return d.isoformat()
-    except Exception:
-        return due_iso[:10] if len(due_iso) >= 10 else due_iso
+    d = _rtm_due_local_date(due_iso)
+    if d is None:
+        return due_iso
+    today = datetime.now(get_tz()).date()
+    if d < today:
+        return f"{d.isoformat()} (OVERDUE)"
+    if d == today:
+        return f"{d.isoformat()} (today)"
+    return d.isoformat()
 
 
 def _format_capacity(caps: list[DayCapacity]) -> tuple[str, list[dict]]:

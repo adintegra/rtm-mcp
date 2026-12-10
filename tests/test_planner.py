@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import time
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -43,6 +45,28 @@ class TestDateHelpers:
 
     def test_due_date_only_fallback(self):
         assert planner._rtm_due_local_date("2026-03-02") == date(2026, 3, 2)
+
+    def test_naive_datetime_treated_as_utc(self, monkeypatch):
+        monkeypatch.setenv("RTM_TZ", "Pacific/Auckland")
+        assert planner._rtm_due_local_date("2026-03-01T23:00:00") == date(2026, 3, 2)
+
+    @pytest.mark.skipif(not hasattr(time, "tzset"), reason="time.tzset is Unix-only")
+    @pytest.mark.parametrize("system_tz", ["Europe/Zurich", "America/New_York", "Asia/Tokyo"])
+    def test_independent_of_system_timezone(self, system_tz):
+        # Regression: naive datetimes were converted via the machine's local timezone.
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = system_tz
+        time.tzset()
+        try:
+            assert planner._rtm_due_local_date("2026-03-02") == date(2026, 3, 2)
+            assert planner._rtm_due_local_date("2026-03-02T00:00:00") == date(2026, 3, 2)
+            assert planner._rtm_due_local_date("2026-03-02T00:00:00Z") == date(2026, 3, 2)
+        finally:
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
 
     def test_due_garbage(self):
         assert planner._rtm_due_local_date("nonsense") is None

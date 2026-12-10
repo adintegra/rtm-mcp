@@ -14,6 +14,11 @@ All notable changes to this project are documented here. The format is based on
 - Request throttling to one call per second and a reusable per-process timeline.
 - MCP tool annotations (read-only, write, destructive) on all tools.
 
+### Fixed
+- Due dates without a UTC offset were converted via the machine's local timezone, so dates
+  could shift by a day (e.g. on a Mac in Europe/Zurich). Bare dates are now kept as-is and
+  naive datetimes are treated as UTC.
+
 ### Changed
 - Pinned `mcp` to `>=1.27,<2` (mcp 2.x removes `mcp.server.fastmcp`) and refreshed locked
   dependencies.
