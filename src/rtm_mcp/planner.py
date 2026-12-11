@@ -6,7 +6,7 @@ mapping tasks into available working slots over the next N working days.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from .calendar import (
     capacity_for_day,
@@ -32,18 +32,23 @@ from .rtm_client import (
 
 
 def _rtm_due_local_date(due_iso: str) -> date | None:
-    """Convert an RTM due date (UTC ISO string) to a local date."""
+    """Convert an RTM due date (UTC ISO string) to a date in the configured timezone.
+
+    A bare date ('2026-03-02') is returned as-is, and a datetime without an offset is treated
+    as UTC (RTM's convention). Never fall back to the machine's local timezone: naive
+    datetime.astimezone() does exactly that, which made results depend on where the code ran.
+    """
     if not due_iso:
         return None
-    tz = get_tz()
     try:
-        utc_dt = datetime.fromisoformat(due_iso.replace("Z", "+00:00"))
-        return utc_dt.astimezone(tz).date()
-    except Exception:
-        try:
-            return date.fromisoformat(due_iso[:10])
-        except Exception:
-            return None
+        if len(due_iso) == 10:
+            return date.fromisoformat(due_iso)
+        dt = datetime.fromisoformat(due_iso.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(get_tz()).date()
 
 
 def _rtm_created_dt(created_iso: str) -> datetime:

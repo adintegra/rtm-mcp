@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Test suite, ruff linting/formatting and GitHub Actions CI.
+- `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md` and issue/PR templates.
+- Single-task write tools: `add_task` (Smart Add, optional URL and note), `complete_task`,
+  `postpone_task`, `update_task` and `add_note`, plus `undo` for their transactions.
+- `list_tasks` returns a `ref`, tags and URL for each task, and accepts an optional RTM `search`.
+- Request throttling to one call per second and a reusable per-process timeline.
+- MCP tool annotations (read-only, write, destructive) on all tools.
+
+### Fixed
+- Due dates without a UTC offset were converted via the machine's local timezone, so dates
+  could shift by a day (e.g. on a Mac in Europe/Zurich). Bare dates are now kept as-is and
+  naive datetimes are treated as UTC.
 - Test suite (75 tests, no network required) covering ICS parsing, interval arithmetic,
   capacity computation, the RTM client and the planner.
 - Ruff linting and formatting configuration.

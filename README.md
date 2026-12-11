@@ -1,6 +1,6 @@
 # rtm-mcp
 
-An MCP server that connects [Remember The Milk](https://www.rememberthemilk.com/) task management with your calendar availability. It lets AI assistants (Claude Desktop, OpenCode, etc.) view your tasks, check your free time, and reschedule due dates so work fits into the time you actually have.
+An MCP server that connects [Remember The Milk](https://www.rememberthemilk.com/) task management with your calendar availability. It lets AI assistants (Claude Desktop, OpenCode, etc.) view and manage your tasks, check your free time, and reschedule due dates so work fits into the time you actually have.
 
 ## What it does
 
@@ -10,6 +10,7 @@ You have tasks in RTM with estimates and due dates. You have meetings in your ca
 - **Computes free capacity** from your calendar's freebusy feed, respecting configurable work windows, meeting buffers, and minimum focus blocks
 - **Plans a schedule** by fitting tasks into available slots across the next N working days
 - **Applies the plan** by writing updated due dates back to RTM
+- **Manages individual tasks**: add (with Smart Add, a source link and a note), complete, postpone, update and annotate, with undo
 
 The scheduling algorithm prioritises by task priority (P1 > P2 > P3), then creation date (oldest first), then estimate size (shortest first). Tasks tagged `nomove` stay pinned to their current date. Weekends are skipped. Tasks without time estimates are excluded from planning.
 
@@ -17,12 +18,30 @@ The scheduling algorithm prioritises by task priority (P1 > P2 > P3), then creat
 
 | Tool | Description | Writes to RTM? |
 |------|-------------|:--------------:|
-| `list_tasks` | List incomplete tasks (filter: all, today, week, overdue) | No |
+| `list_tasks` | List incomplete tasks (filter: all, today, week, overdue; optional RTM `search`) with a `ref` per task | No |
 | `capacity` | Show free working time per day from calendar | No |
 | `plan` | Preview task scheduling against calendar slots | No |
-| `apply` | Write rescheduled due dates to RTM | **Yes** |
+| `apply` | Write rescheduled due dates to RTM (requires `confirm=true`) | **Yes** |
+| `add_task` | Add a task using Smart Add (`^due !priority #tag =estimate`), optionally with a URL and a note | **Yes** |
+| `complete_task` | Mark a task complete | **Yes** |
+| `postpone_task` | Push a task's due date back by one day | **Yes** |
+| `update_task` | Change name, priority, due date, estimate, or add/remove tags | **Yes** |
+| `add_note` | Add a note to a task | **Yes** |
+| `undo` | Undo writes made by the single-task tools | **Yes** |
 
 All tools return JSON with a `summary` text field for human-readable output alongside structured data.
+
+### Task references and undo
+
+`list_tasks` and `add_task` return a `ref` for each task (`list_id/taskseries_id/task_id`). The
+single-task tools take it as `task_ref`. Every write returns `transaction_ids` and a `timeline`;
+pass them to `undo` to reverse the change. RTM only undoes transactions within the timeline they
+were made in, so the server reuses one timeline per process (refreshed after 12 hours) and undo
+works for changes made since the server last started.
+
+There are deliberately no delete or list-management tools.
+
+Requests are throttled to one per second, as RTM's API terms ask.
 
 ## Prerequisites
 
@@ -89,8 +108,11 @@ Once connected, you can ask your AI assistant things like:
 - "What does my calendar availability look like for the next 10 days?"
 - "Plan my tasks for the next two weeks"
 - "That plan looks good -- apply it"
+- "Add a task to review the release PR by Friday, 45 minutes, link this Slack thread"
+- "Mark the questionnaire task as done"
+- "Undo that"
 
-The `apply` tool has a safety flag (`confirm`) that must be explicitly set to `true`. The tool description instructs the AI to always run `plan` first and confirm with you before applying.
+The `apply` tool has a safety flag (`confirm`) that must be explicitly set to `true`. The tool description instructs the AI to always run `plan` first and confirm with you before applying. Single-task writes don't need a flag but are reversible with `undo`, and are annotated as non-destructive writes so MCP clients can still ask for approval.
 
 ## Running standalone
 
@@ -132,7 +154,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow. Security issues: s
 ```
 src/rtm_mcp/
   server.py        MCP server entry point (FastMCP, stdio transport)
-  rtm_client.py    RTM REST API client (signing, auth, task CRUD)
+  rtm_client.py    RTM REST API client (signing, auth, throttling, timelines, task writes)
   calendar.py      ICS feed parsing, interval arithmetic, capacity computation
   planner.py       Scheduling algorithm (plan + apply)
   models.py        Data structures (RTMTask, DayCapacity, PlanResult, etc.)
@@ -142,20 +164,20 @@ The codebase is structured as a clean separation of concerns:
 
 **`models.py`** defines pure data structures with no logic or I/O. Everything else passes these around.
 
-**`rtm_client.py`** handles all communication with the RTM REST API. It implements the MD5-based request signing that RTM requires, fetches and parses task lists, and provides write operations (setting due dates via timelines). It has no knowledge of calendars or scheduling.
+**`rtm_client.py`** handles all communication with the RTM REST API. It implements the MD5-based request signing that RTM requires, throttles requests to one per second, fetches and parses task lists, and provides write operations via timelines (due dates, add, complete, postpone, properties, tags, notes and undo). It has no knowledge of calendars or scheduling.
 
 **`calendar.py`** handles the calendar side. It fetches an ICS freebusy feed, parses VEVENT blocks (handling RFC 5545 line folding, timezone conversion, and both UTC and floating datetime formats), then provides interval arithmetic (merge, subtract) to compute free working slots. Configuration for work windows, meeting buffers, and minimum focus blocks lives here.
 
 **`planner.py`** ties the two together. It fetches tasks from RTM and busy intervals from the calendar, then runs a greedy bin-packing algorithm: for each working day, compute available capacity, subtract fixed (`nomove`) tasks, then fill remaining capacity with tasks sorted by priority and age. `plan_tasks()` returns structured results; `apply_plan()` writes the changes back to RTM.
 
-**`server.py`** is the thin MCP layer. It instantiates a `FastMCP` server with four tools, each of which calls into the modules above and formats the results as JSON with a human-readable `summary` field. No business logic lives here -- it's purely tool definitions and output formatting.
+**`server.py`** is the thin MCP layer. It instantiates a `FastMCP` server with ten tools, each of which calls into the modules above and formats the results as JSON with a human-readable `summary` field. No business logic lives here -- it's purely tool definitions and output formatting.
 
 ### Design decisions
 
 - **No external dependencies beyond `mcp`**. The RTM client uses only `urllib` and `hashlib` from the standard library. The ICS parser is hand-rolled (no `icalendar` dependency) since we only need VEVENT start/end times.
 - **Stdio transport**. This is the standard for local MCP servers used by Claude Desktop and similar tools. No HTTP server, no port management.
 - **Environment-based configuration**. Credentials and settings are passed via env vars, which integrates naturally with the Claude Desktop `mcpServers` config and avoids config files with secrets on disk.
-- **Safety on writes**. The `apply` tool requires an explicit `confirm=true` parameter and its description tells the AI to preview first. This creates a natural human-in-the-loop workflow.
+- **Safety on writes**. The bulk `apply` tool requires an explicit `confirm=true` parameter and its description tells the AI to preview first. Single-task writes return transaction ids for `undo`, and nothing can delete tasks or lists.
 
 ## Origin
 
